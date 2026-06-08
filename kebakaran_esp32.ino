@@ -45,13 +45,14 @@ PubSubClient mqttClient(espClient);
 #define LED_PIN 26
 
 // ================= BATAS SENSOR ANALOG =================
-// Alarm utama pakai DO. AO tetap dikirim ke Telegram dan Thinger.io.
-int batasMQ2 = 4000;
-int batasMQ7 = 4000;
+// AO < 3000  = AMAN
+// AO >= 3000 = BAHAYA
+int batasMQ2 = 3000;
+int batasMQ7 = 3000;
 
 // ================= VARIABLE =================
 unsigned long lastTelegramCheck = 0;
-const unsigned long telegramInterval = 2000;
+const unsigned long telegramInterval = 3000;
 
 unsigned long lastMqttPublish = 0;
 const unsigned long mqttPublishInterval = 5000;
@@ -61,8 +62,12 @@ bool notifikasiTerkirim = false;
 
 int mq2AO = 0;
 int mq7AO = 0;
-int mq2DO = 0;
-int mq7DO = 0;
+
+int mq2DOFisik = 0;
+int mq7DOFisik = 0;
+
+int mq2DOLogika = 1;
+int mq7DOLogika = 1;
 
 bool mq2Bahaya = false;
 bool mq7Bahaya = false;
@@ -78,42 +83,21 @@ bool cekAkses(String chat_id) {
   return false;
 }
 
-// ================= FUNGSI ALARM =================
-// Untuk active buzzer
+// ================= FUNGSI ALARM PASSIVE BUZZER =================
 void bunyikanAlarm() {
   digitalWrite(LED_PIN, HIGH);
 
-  digitalWrite(BUZZER_PIN, HIGH);
-  delay(300);
-
-  digitalWrite(BUZZER_PIN, LOW);
-  delay(300);
-}
-
-void matikanAlarm() {
-  digitalWrite(LED_PIN, LOW);
-  digitalWrite(BUZZER_PIN, LOW);
-}
-
-/*
-Jika buzzer kamu passive dan tidak bunyi, ganti fungsi bunyikanAlarm()
-dan matikanAlarm() di atas dengan versi ini:
-
-void bunyikanAlarm() {
-  digitalWrite(LED_PIN, HIGH);
-
-  tone(BUZZER_PIN, 1000);
+  tone(BUZZER_PIN, 3000);
   delay(300);
 
   noTone(BUZZER_PIN);
-  delay(300);
+  delay(150);
 }
 
 void matikanAlarm() {
   digitalWrite(LED_PIN, LOW);
   noTone(BUZZER_PIN);
 }
-*/
 
 // ================= FUNGSI TELEGRAM =================
 void kirimTelegram(String pesan) {
@@ -130,6 +114,7 @@ void handleTelegramMessage(int jumlahPesan) {
 
     Serial.print("Chat ID masuk: ");
     Serial.println(chat_id);
+
     Serial.print("Pesan masuk: ");
     Serial.println(text);
 
@@ -144,20 +129,35 @@ void handleTelegramMessage(int jumlahPesan) {
       pesan += "/status - Cek sensor MQ2 dan MQ7\n";
       pesan += "/alarm_on - Nyalakan alarm manual\n";
       pesan += "/alarm_off - Matikan alarm manual\n";
-      pesan += "/reset - Reset notifikasi alarm\n";
+      pesan += "/reset - Reset notifikasi alarm\n\n";
+      pesan += "Logika:\n";
+      pesan += "AO < 3000 = AMAN, buzzer OFF, LED OFF\n";
+      pesan += "AO >= 3000 = BAHAYA, buzzer ON, LED ON\n";
+      pesan += "DO Logika 1 = AMAN\n";
+      pesan += "DO Logika 0 = BAHAYA\n";
 
       bot.sendMessage(chat_id, pesan, "");
     }
 
     else if (text == "/status") {
       String status = "Status Sensor ESP32\n\n";
+
       status += "MQ2 AO: " + String(mq2AO) + "\n";
-      status += "MQ2 DO: " + String(mq2DO) + "\n";
+      status += "MQ2 DO Fisik: " + String(mq2DOFisik) + "\n";
+      status += "MQ2 DO Logika: " + String(mq2DOLogika) + "\n";
+      status += "MQ2 Status: ";
+      status += mq2Bahaya ? "BAHAYA" : "AMAN";
+      status += "\n\n";
+
       status += "MQ7 AO: " + String(mq7AO) + "\n";
-      status += "MQ7 DO: " + String(mq7DO) + "\n\n";
+      status += "MQ7 DO Fisik: " + String(mq7DOFisik) + "\n";
+      status += "MQ7 DO Logika: " + String(mq7DOLogika) + "\n";
+      status += "MQ7 Status: ";
+      status += mq7Bahaya ? "BAHAYA" : "AMAN";
+      status += "\n\n";
 
       if (alarmBahaya) {
-        status += "Kondisi: BAHAYA GAS/API\n";
+        status += "Kondisi: BAHAYA GAS/ASAP\n";
       } else {
         status += "Kondisi: AMAN\n";
       }
@@ -200,7 +200,7 @@ void koneksiWiFi() {
     Serial.print(".");
   }
 
-  Serial.println("");
+  Serial.println();
   Serial.println("WiFi terhubung");
   Serial.print("IP ESP32: ");
   Serial.println(WiFi.localIP());
@@ -229,20 +229,27 @@ void reconnectMQTT() {
 }
 
 void kirimDataMQTT() {
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<512> doc;
 
   doc["mq2_ao"] = mq2AO;
-  doc["mq2_do"] = mq2DO;
+  doc["mq2_do_fisik"] = mq2DOFisik;
+  doc["mq2_do_logika"] = mq2DOLogika;
+  doc["mq2_status"] = mq2Bahaya ? "BAHAYA" : "AMAN";
+
   doc["mq7_ao"] = mq7AO;
-  doc["mq7_do"] = mq7DO;
-  doc["mq2_bahaya"] = mq2Bahaya;
-  doc["mq7_bahaya"] = mq7Bahaya;
+  doc["mq7_do_fisik"] = mq7DOFisik;
+  doc["mq7_do_logika"] = mq7DOLogika;
+  doc["mq7_status"] = mq7Bahaya ? "BAHAYA" : "AMAN";
+
+  doc["batas_mq2"] = batasMQ2;
+  doc["batas_mq7"] = batasMQ7;
+
   doc["alarm_bahaya"] = alarmBahaya;
   doc["alarm_manual"] = alarmManual;
   doc["led"] = digitalRead(LED_PIN);
 
-  char payload[256];
-  serializeJson(doc, payload);
+  char payload[512];
+  serializeJson(doc, payload, sizeof(payload));
 
   bool sukses = mqttClient.publish(mqtt_topic, payload);
 
@@ -279,7 +286,7 @@ void setup() {
 
   reconnectMQTT();
 
-  kirimTelegram("ESP32 Alarm Kebakaran aktif. Telegram dan Thinger.io MQTT terhubung.");
+  kirimTelegram("ESP32 Alarm Kebakaran aktif. AO < 3000 = AMAN, AO >= 3000 = BAHAYA.");
 }
 
 // ================= LOOP =================
@@ -290,59 +297,89 @@ void loop() {
 
   mqttClient.loop();
 
-  // Baca sensor
+  // ================= BACA SENSOR =================
   mq2AO = analogRead(MQ2_AO);
   mq7AO = analogRead(MQ7_AO);
 
-  mq2DO = digitalRead(MQ2_DO);
-  mq7DO = digitalRead(MQ7_DO);
+  mq2DOFisik = digitalRead(MQ2_DO);
+  mq7DOFisik = digitalRead(MQ7_DO);
 
-  /*
-    Umumnya modul MQ:
-    DO = LOW  berarti gas/asap terdeteksi
-    DO = HIGH berarti aman
+  // ================= LOGIKA DETEKSI =================
+  // AO < 3000  = AMAN
+  // AO >= 3000 = BAHAYA
 
-    Jika alarm terbalik, ubah LOW menjadi HIGH.
-  */
+  if (mq2AO >= batasMQ2) {
+    mq2DOLogika = 0;
+    mq2Bahaya = true;
+  } else {
+    mq2DOLogika = 1;
+    mq2Bahaya = false;
+  }
 
-  // Alarm utama pakai DO
-  mq2Bahaya = (mq2DO == LOW);
-  mq7Bahaya = (mq7DO == LOW);
-
-  // Kalau ingin AO juga ikut mendeteksi, aktifkan 2 baris ini:
-  // mq2Bahaya = (mq2DO == LOW) || (mq2AO > batasMQ2);
-  // mq7Bahaya = (mq7DO == LOW) || (mq7AO > batasMQ7);
+  if (mq7AO >= batasMQ7) {
+    mq7DOLogika = 0;
+    mq7Bahaya = true;
+  } else {
+    mq7DOLogika = 1;
+    mq7Bahaya = false;
+  }
 
   alarmBahaya = mq2Bahaya || mq7Bahaya;
 
   bool alarmAktif = alarmBahaya || alarmManual;
 
+  // ================= SERIAL MONITOR =================
   Serial.print("MQ2 AO: ");
   Serial.print(mq2AO);
-  Serial.print(" | MQ2 DO: ");
-  Serial.print(mq2DO);
-  Serial.print(" | MQ7 AO: ");
-  Serial.print(mq7AO);
-  Serial.print(" | MQ7 DO: ");
-  Serial.println(mq7DO);
+  Serial.print(" | MQ2 DO Fisik: ");
+  Serial.print(mq2DOFisik);
+  Serial.print(" | MQ2 DO Logika: ");
+  Serial.print(mq2DOLogika);
+  Serial.print(" | MQ2 Status: ");
+  Serial.print(mq2Bahaya ? "BAHAYA" : "AMAN");
 
+  Serial.print(" || MQ7 AO: ");
+  Serial.print(mq7AO);
+  Serial.print(" | MQ7 DO Fisik: ");
+  Serial.print(mq7DOFisik);
+  Serial.print(" | MQ7 DO Logika: ");
+  Serial.print(mq7DOLogika);
+  Serial.print(" | MQ7 Status: ");
+  Serial.print(mq7Bahaya ? "BAHAYA" : "AMAN");
+
+  Serial.print(" || Alarm: ");
+  Serial.println(alarmAktif ? "ON" : "OFF");
+
+  // ================= ALARM =================
   if (alarmAktif) {
     bunyikanAlarm();
 
     if (alarmBahaya && !notifikasiTerkirim) {
-      String pesan = "PERINGATAN BAHAYA GAS/API!\n\n";
+      String pesan = "PERINGATAN BAHAYA GAS/ASAP!\n\n";
+
       pesan += "MQ2 AO: " + String(mq2AO) + "\n";
-      pesan += "MQ2 DO: " + String(mq2DO) + "\n";
+      pesan += "MQ2 DO Fisik: " + String(mq2DOFisik) + "\n";
+      pesan += "MQ2 DO Logika: " + String(mq2DOLogika) + "\n";
+      pesan += "MQ2 Status: ";
+      pesan += mq2Bahaya ? "BAHAYA" : "AMAN";
+      pesan += "\n\n";
+
       pesan += "MQ7 AO: " + String(mq7AO) + "\n";
-      pesan += "MQ7 DO: " + String(mq7DO) + "\n\n";
+      pesan += "MQ7 DO Fisik: " + String(mq7DOFisik) + "\n";
+      pesan += "MQ7 DO Logika: " + String(mq7DOLogika) + "\n";
+      pesan += "MQ7 Status: ";
+      pesan += mq7Bahaya ? "BAHAYA" : "AMAN";
+      pesan += "\n\n";
 
       if (mq2Bahaya && mq7Bahaya) {
-        pesan += "Deteksi: MQ2 dan MQ7 aktif.";
+        pesan += "Deteksi: MQ2 dan MQ7 aktif.\n";
       } else if (mq2Bahaya) {
-        pesan += "Deteksi: MQ2 mendeteksi asap/gas.";
+        pesan += "Deteksi: MQ2 mendeteksi asap/gas.\n";
       } else if (mq7Bahaya) {
-        pesan += "Deteksi: MQ7 mendeteksi gas CO.";
+        pesan += "Deteksi: MQ7 mendeteksi gas CO.\n";
       }
+
+      pesan += "\nAlarm lokal aktif.";
 
       kirimTelegram(pesan);
       notifikasiTerkirim = true;
@@ -353,13 +390,13 @@ void loop() {
     delay(500);
   }
 
-  // Kirim data ke Thinger.io setiap 5 detik
+  // ================= KIRIM DATA MQTT =================
   if (millis() - lastMqttPublish >= mqttPublishInterval) {
     kirimDataMQTT();
     lastMqttPublish = millis();
   }
 
-  // Cek perintah Telegram
+  // ================= CEK TELEGRAM =================
   if (millis() - lastTelegramCheck > telegramInterval) {
     int jumlahPesan = bot.getUpdates(bot.last_message_received + 1);
 
